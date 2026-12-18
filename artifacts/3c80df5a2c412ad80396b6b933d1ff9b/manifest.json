@@ -1,0 +1,37 @@
+{
+  "manifest_version": 1,
+  "game_id": "a33699314c4ae95bee728974651254bb",
+  "release_id": "3c80df5a2c412ad80396b6b933d1ff9b",
+  "source_commit": "36deeab91ba845f3c0cc8e6565387bbb98645a51",
+  "build_id": "ae10ae1e60038d846d9d74c8f2df4a46",
+  "input_manifest_sha256": "0cb7ee232291e9c10a3bf76321700a9e6058b55d4710eaf44a6cb3d3800bbe6a",
+  "created_at": "2026-12-18T03:25:17.55876Z",
+  "bundle": {
+    "path": "bundle.zip",
+    "sha256": "89474f4c21469478c222b7cdffa48bacbb796ee30cde5097fe687e3a0d21ceb3",
+    "bytes": 374016,
+    "entrypoint": "index.html"
+  },
+  "compatibility": [
+    {
+      "ruleset_version": "rules-4bf25db76eb3",
+      "ruleset_sha256": "4bf25db76eb30273ccf1aeeff4691b196609ac15f8e60b4e744dd7bed28b0828",
+      "schema_version": 3,
+      "schema_sha256": "5d14b16396fbabda96ae5aa1dc066c8e90aca28cb5997ba2f6b5c29a8b8dcc0c"
+    }
+  ],
+  "assets": [],
+  "toolchain": {
+    "template_version": "phaser-v3",
+    "sdk_version": "platform-game-sdk-1",
+    "runner_image": "sandbox-template:aiyj4r75cr9an2wxqc7a",
+    "toolchain_lock_sha256": "0cb7ee232291e9c10a3bf76321700a9e6058b55d4710eaf44a6cb3d3800bbe6a"
+  },
+  "verification": {
+    "gate_policy_version": "universal-gate-v1",
+    "report_ids": [
+      "61b57ba44c94dff1d3a294a03de88c2d"
+    ],
+    "status": "passed"
+  }
+}
