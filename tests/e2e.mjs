@@ -167,6 +167,35 @@ try {
     ),
     JSON.stringify(fullscreen),
   );
+  const defaultDifficulty = await page.evaluate(() => ({
+    easy: document.querySelector('[data-difficulty="easy"]')?.getAttribute("aria-pressed"),
+    normal: document.querySelector('[data-difficulty="normal"]')?.getAttribute("aria-pressed"),
+    hard: document.querySelector('[data-difficulty="hard"]')?.getAttribute("aria-pressed"),
+    hud: document.querySelector("#hud-difficulty")?.textContent?.trim(),
+  }));
+  check(
+    "difficulty defaults to normal",
+    defaultDifficulty.easy === "false" &&
+      defaultDifficulty.normal === "true" &&
+      defaultDifficulty.hard === "false" &&
+      defaultDifficulty.hud === "普通",
+    JSON.stringify(defaultDifficulty),
+  );
+  await page.click('[data-difficulty="hard"]');
+  const difficultySelection = await page.evaluate(() => ({
+    easy: document.querySelector('[data-difficulty="easy"]')?.getAttribute("aria-pressed"),
+    normal: document.querySelector('[data-difficulty="normal"]')?.getAttribute("aria-pressed"),
+    hard: document.querySelector('[data-difficulty="hard"]')?.getAttribute("aria-pressed"),
+    hud: document.querySelector("#hud-difficulty")?.textContent?.trim(),
+  }));
+  check(
+    "hard difficulty can be selected",
+    difficultySelection.easy === "false" &&
+      difficultySelection.normal === "false" &&
+      difficultySelection.hard === "true" &&
+      difficultySelection.hud === "困难",
+    JSON.stringify(difficultySelection),
+  );
   await completeRun(page);
   const guestStatus = await page.$eval(
     "#save-status",
@@ -178,16 +207,18 @@ try {
     length: document.querySelector("#result-length")?.textContent?.trim(),
     time: document.querySelector("#result-time")?.textContent?.trim(),
     best: document.querySelector("#result-best")?.textContent?.trim(),
+    difficulty: document.querySelector("#result-difficulty")?.textContent?.trim(),
   }));
   check(
-    "guest can play without server save",
+    "guest can play a hard run without server save",
     guestStatus.includes("不保存、不参与排行榜") &&
       saveWrites === 0 &&
       guestResult.visible &&
       guestResult.score === "0" &&
       guestResult.length === "3" &&
       /秒/.test(guestResult.time || "") &&
-      guestResult.best === "0",
+      guestResult.best === "0" &&
+      guestResult.difficulty === "困难",
     `writes=${saveWrites} result=${JSON.stringify(guestResult)}`,
   );
   await page.click("#play-again");
@@ -198,10 +229,15 @@ try {
   const resetHud = await page.evaluate(() => ({
     score: document.querySelector("#round-score")?.textContent?.trim(),
     length: document.querySelector("#round-length")?.textContent?.trim(),
+    difficulty: document.querySelector("#hud-difficulty")?.textContent?.trim(),
+    status: document.querySelector("#game-status")?.textContent?.trim(),
   }));
   check(
-    "play again resets the round state",
-    resetHud.score === "0" && resetHud.length === "3",
+    "play again resets the round state and keeps difficulty",
+    resetHud.score === "0" &&
+      resetHud.length === "3" &&
+      resetHud.difficulty === "困难" &&
+      (resetHud.status || "").includes("困难"),
     JSON.stringify(resetHud),
   );
   await page.waitForFunction(
@@ -211,6 +247,39 @@ try {
     },
     { timeout: 30000 },
   );
+  const replayDifficulty = await page.$eval(
+    "#result-difficulty",
+    (node) => node.textContent?.trim(),
+  );
+  check(
+    "play again keeps the difficulty on the result card",
+    replayDifficulty === "困难",
+    String(replayDifficulty),
+  );
+  await page.click("#change-difficulty");
+  const difficultyReturn = await page.evaluate(() => ({
+    introVisible: !document.querySelector("#intro-overlay")?.hidden,
+    resultHidden: document.querySelector("#result-overlay")?.hidden === true,
+    hardSelected:
+      document.querySelector('[data-difficulty="hard"]')?.getAttribute("aria-pressed") === "true",
+    startVisible: !document.querySelector("#start-game")?.hidden,
+  }));
+  check(
+    "change difficulty returns to the difficulty picker",
+    difficultyReturn.introVisible &&
+      difficultyReturn.resultHidden &&
+      difficultyReturn.hardSelected &&
+      difficultyReturn.startVisible,
+    JSON.stringify(difficultyReturn),
+  );
+  await page.click('[data-difficulty="normal"]');
+  const normalSelected = await page.evaluate(
+    () =>
+      document.querySelector('[data-difficulty="normal"]')?.getAttribute("aria-pressed") ===
+        "true" &&
+      document.querySelector("#hud-difficulty")?.textContent?.trim() === "普通",
+  );
+  check("difficulty picker switches back to normal", normalSelected);
 
   await page.reload({ waitUntil: "networkidle0" });
   await waitEntry(page);
@@ -280,6 +349,11 @@ try {
     await page.$eval("#completed-runs", (node) => node.textContent || "0"),
     10,
   );
+  await page.waitForFunction(
+    () => document.querySelector("#intro-overlay")?.hidden === false,
+    { timeout: 30000 },
+  );
+  await page.click('[data-difficulty="hard"]');
   const writesBeforeRun = saveWrites;
   await completeRun(page);
   await page.waitForFunction(
@@ -294,12 +368,17 @@ try {
     await page.$eval("#best-score", (node) => node.textContent || "0"),
     10,
   );
+  const formalDifficulty = await page.$eval(
+    "#result-difficulty",
+    (node) => node.textContent?.trim(),
+  );
   check(
-    "formal run saves one revision",
+    "formal run saves one revision and keeps the chosen difficulty",
     saveWrites === writesBeforeRun + 1 &&
       afterRuns === beforeRuns + 1 &&
-      best >= 0,
-    `writes=${saveWrites} before=${beforeRuns} after=${afterRuns} best=${best}`,
+      best >= 0 &&
+      formalDifficulty === "困难",
+    `writes=${saveWrites} before=${beforeRuns} after=${afterRuns} best=${best} difficulty=${formalDifficulty}`,
   );
 
   const runsBeforeNetworkFailure = afterRuns;
@@ -307,6 +386,15 @@ try {
   await completeRun(page);
   await waitText(page, "网络连接失败");
   await page.waitForSelector("#retry-save:not([hidden])", { timeout: 10000 });
+  const pendingBlocked = await page.evaluate(() => ({
+    playAgain: document.querySelector("#play-again")?.disabled === true,
+    changeDifficulty: document.querySelector("#change-difficulty")?.disabled === true,
+  }));
+  check(
+    "pending save blocks starting a new round",
+    pendingBlocked.playAgain && pendingBlocked.changeDifficulty,
+    JSON.stringify(pendingBlocked),
+  );
   await page.click("#retry-save");
   await page.waitForFunction(
     () => document.querySelector("#save-status")?.innerText.includes("已保存"),

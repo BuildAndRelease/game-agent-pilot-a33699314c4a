@@ -5,6 +5,21 @@ export interface GridPoint {
   y: number;
 }
 
+export type Difficulty = "easy" | "normal" | "hard";
+
+export const DEFAULT_DIFFICULTY: Difficulty = "normal";
+
+export const DIFFICULTIES: readonly Difficulty[] = ["easy", "normal", "hard"];
+
+export interface DifficultyTuning {
+  label: string;
+  description: string;
+  baseStepMs: number;
+  minStepMs: number;
+  speedUpPerFoodMs: number;
+  pointsPerFood: number;
+}
+
 export interface SnakeConfig {
   cols: number;
   rows: number;
@@ -16,16 +31,63 @@ export interface SnakeConfig {
   maxQueuedTurns: number;
 }
 
+/**
+ * Difficulty only changes pacing: starting speed, acceleration per food and
+ * the slowest step interval. Grid size, scoring, and collision rules are shared.
+ */
+export const DIFFICULTY_TUNING: Readonly<Record<Difficulty, DifficultyTuning>> = {
+  easy: {
+    label: "简单",
+    description: "更慢更稳",
+    baseStepMs: 270,
+    minStepMs: 145,
+    speedUpPerFoodMs: 5,
+    pointsPerFood: 10,
+  },
+  normal: {
+    label: "普通",
+    description: "标准节奏",
+    baseStepMs: 200,
+    minStepMs: 95,
+    speedUpPerFoodMs: 7,
+    pointsPerFood: 10,
+  },
+  hard: {
+    label: "困难",
+    description: "极速挑战",
+    baseStepMs: 145,
+    minStepMs: 70,
+    speedUpPerFoodMs: 9,
+    pointsPerFood: 10,
+  },
+};
+
 export const DEFAULT_SNAKE_CONFIG: Readonly<SnakeConfig> = {
   cols: 15,
   rows: 15,
   initialLength: 3,
-  baseStepMs: 200,
-  minStepMs: 95,
-  speedUpPerFoodMs: 7,
-  pointsPerFood: 10,
+  ...DIFFICULTY_TUNING.normal,
   maxQueuedTurns: 2,
 };
+
+export function isDifficulty(value: unknown): value is Difficulty {
+  return value === "easy" || value === "normal" || value === "hard";
+}
+
+export function snakeConfigForDifficulty(
+  difficulty: Difficulty,
+  overrides: Partial<SnakeConfig> = {},
+): SnakeConfig {
+  const tuning = DIFFICULTY_TUNING[difficulty] ?? DIFFICULTY_TUNING.normal;
+  return {
+    ...DEFAULT_SNAKE_CONFIG,
+    baseStepMs: tuning.baseStepMs,
+    minStepMs: tuning.minStepMs,
+    speedUpPerFoodMs: tuning.speedUpPerFoodMs,
+    pointsPerFood: tuning.pointsPerFood,
+    ...overrides,
+  };
+}
 
 export const DIRECTION_VECTORS: Record<Direction, GridPoint> = {
   up: { x: 0, y: -1 },
@@ -43,6 +105,7 @@ export const OPPOSITE_DIRECTION: Record<Direction, Direction> = {
 
 export interface SnakeState {
   config: SnakeConfig;
+  difficulty: Difficulty;
   /** Head is index 0; the tail is the last element. */
   snake: GridPoint[];
   direction: Direction;
@@ -79,11 +142,13 @@ export function placeFood(
   return free[randomIndex(free.length, random)];
 }
 
-export function createInitialSnakeState(
+export function createInitialSnakeStateForDifficulty(
+  difficulty: Difficulty = DEFAULT_DIFFICULTY,
   overrides: Partial<SnakeConfig> = {},
   random: RandomSource = Math.random,
 ): SnakeState {
-  const config: SnakeConfig = { ...DEFAULT_SNAKE_CONFIG, ...overrides };
+  const safeDifficulty = isDifficulty(difficulty) ? difficulty : DEFAULT_DIFFICULTY;
+  const config = snakeConfigForDifficulty(safeDifficulty, overrides);
   const headX = Math.floor(config.cols / 2);
   const headY = Math.floor(config.rows / 2);
   const snake: GridPoint[] = [];
@@ -95,6 +160,7 @@ export function createInitialSnakeState(
   }
   return {
     config,
+    difficulty: safeDifficulty,
     snake,
     direction: "right",
     turnQueue: [],
@@ -104,6 +170,13 @@ export function createInitialSnakeState(
     stepMs: config.baseStepMs,
     alive: true,
   };
+}
+
+export function createInitialSnakeState(
+  overrides: Partial<SnakeConfig> = {},
+  random: RandomSource = Math.random,
+): SnakeState {
+  return createInitialSnakeStateForDifficulty(DEFAULT_DIFFICULTY, overrides, random);
 }
 
 /**

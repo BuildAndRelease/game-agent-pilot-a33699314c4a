@@ -1,10 +1,14 @@
 import Phaser from "phaser";
 import {
+  DEFAULT_DIFFICULTY,
   DEFAULT_SNAKE_CONFIG,
   createInitialSnakeState,
+  createInitialSnakeStateForDifficulty,
   directionFromDelta,
+  isDifficulty,
   stepSnake,
   turn,
+  type Difficulty,
   type Direction,
   type GridPoint,
   type SnakeState,
@@ -12,8 +16,18 @@ import {
 
 export interface SnakeSceneCallbacks {
   onReady(): void;
-  onProgress(score: number, length: number, elapsedMS: number): void;
-  onFinish(score: number, length: number, durationMS: number): void;
+  onProgress(
+    score: number,
+    length: number,
+    elapsedMS: number,
+    difficulty: Difficulty,
+  ): void;
+  onFinish(
+    score: number,
+    length: number,
+    durationMS: number,
+    difficulty: Difficulty,
+  ): void;
   onPauseChange?(paused: boolean): void;
 }
 
@@ -118,7 +132,12 @@ class SnakeScene extends Phaser.Scene {
     this.drawStatic();
     this.drawFood();
     this.renderSnake(1);
-    this.callbacks.onProgress(0, this.logic.snake.length, 0);
+    this.callbacks.onProgress(
+      0,
+      this.logic.snake.length,
+      0,
+      this.logic.difficulty,
+    );
     this.callbacks.onReady();
   }
 
@@ -591,16 +610,22 @@ class SnakeScene extends Phaser.Scene {
     ) {
       this.lastReportedScore = score;
       this.lastReportedLength = length;
-      this.callbacks.onProgress(score, length, Math.round(this.elapsedMS));
+      this.callbacks.onProgress(
+        score,
+        length,
+        Math.round(this.elapsedMS),
+        this.logic.difficulty,
+      );
     }
   }
 
-  begin() {
+  begin(difficulty: Difficulty = DEFAULT_DIFFICULTY) {
     if (this.state === "playing" || this.state === "paused" || this.state === "countdown") {
       return;
     }
     this.ensureAudio();
-    this.logic = createInitialSnakeState();
+    const level = isDifficulty(difficulty) ? difficulty : DEFAULT_DIFFICULTY;
+    this.logic = createInitialSnakeStateForDifficulty(level);
     this.previousSnake = this.logic.snake.map((p) => ({ ...p }));
     this.accumulator = 0;
     this.elapsedMS = 0;
@@ -662,6 +687,7 @@ class SnakeScene extends Phaser.Scene {
       this.logic.score,
       this.logic.snake.length,
       Math.max(0, Math.round(this.elapsedMS)),
+      this.logic.difficulty,
     );
   }
 
@@ -741,8 +767,8 @@ export class SnakeGame {
     });
   }
 
-  begin() {
-    this.scene.begin();
+  begin(difficulty: Difficulty = DEFAULT_DIFFICULTY) {
+    this.scene.begin(difficulty);
   }
 
   pause() {

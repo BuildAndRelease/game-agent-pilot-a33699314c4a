@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_DIFFICULTY,
   DEFAULT_SNAKE_CONFIG,
+  DIFFICULTIES,
+  DIFFICULTY_TUNING,
   createInitialSnakeState,
+  createInitialSnakeStateForDifficulty,
   directionFromDelta,
+  snakeConfigForDifficulty,
   stepSnake,
   turn,
+  type Difficulty,
   type GridPoint,
+  type SnakeConfig,
   type SnakeState,
 } from "../src/game/domain/snake";
 
@@ -191,5 +198,98 @@ describe("snake rules", () => {
     expect(directionFromDelta(-40, 5)).toBe("left");
     expect(directionFromDelta(5, 40)).toBe("down");
     expect(directionFromDelta(5, -40)).toBe("up");
+  });
+
+  it("keeps normal difficulty at the original pacing curve", () => {
+    expect(DEFAULT_DIFFICULTY).toBe("normal");
+    const normal = snakeConfigForDifficulty("normal");
+    expect(normal.baseStepMs).toBe(200);
+    expect(normal.minStepMs).toBe(95);
+    expect(normal.speedUpPerFoodMs).toBe(7);
+    expect(normal.pointsPerFood).toBe(10);
+    expect(DEFAULT_SNAKE_CONFIG.baseStepMs).toBe(200);
+    expect(DEFAULT_SNAKE_CONFIG.minStepMs).toBe(95);
+  });
+
+  it("orders difficulty pacing: easy slower, hard faster, same scoring", () => {
+    const easy = DIFFICULTY_TUNING.easy;
+    const normal = DIFFICULTY_TUNING.normal;
+    const hard = DIFFICULTY_TUNING.hard;
+    expect(easy.baseStepMs).toBeGreaterThan(normal.baseStepMs);
+    expect(normal.baseStepMs).toBeGreaterThan(hard.baseStepMs);
+    expect(easy.minStepMs).toBeGreaterThan(normal.minStepMs);
+    expect(normal.minStepMs).toBeGreaterThan(hard.minStepMs);
+    expect(easy.speedUpPerFoodMs).toBeLessThan(normal.speedUpPerFoodMs);
+    expect(normal.speedUpPerFoodMs).toBeLessThan(hard.speedUpPerFoodMs);
+    for (const difficulty of DIFFICULTIES) {
+      const state = createInitialSnakeStateForDifficulty(difficulty);
+      expect(state.difficulty).toBe(difficulty);
+      expect(state.stepMs).toBe(DIFFICULTY_TUNING[difficulty].baseStepMs);
+      expect(state.config.minStepMs).toBe(DIFFICULTY_TUNING[difficulty].minStepMs);
+      expect(state.config.pointsPerFood).toBe(10);
+      expect(state.config.cols).toBe(15);
+      expect(state.config.rows).toBe(15);
+    }
+  });
+
+  it("accelerates after each food toward the difficulty cap", () => {
+    for (const difficulty of DIFFICULTIES) {
+      const tuning = DIFFICULTY_TUNING[difficulty];
+      const overrides: Partial<SnakeConfig> = {
+        cols: 300,
+        rows: 5,
+        initialLength: 1,
+      };
+      let state = createInitialSnakeStateForDifficulty(
+        difficulty,
+        overrides,
+        () => 0,
+      );
+      let previousStep = tuning.baseStepMs;
+      let foodsEaten = 0;
+      while (foodsEaten < 80) {
+        const head = state.snake[0];
+        state = withState(state, { food: { x: head.x + 1, y: head.y } });
+        const before = state.stepMs;
+        state = stepSnake(state, () => 0);
+        foodsEaten += 1;
+        expect(state.alive).toBe(true);
+        expect(state.score).toBe(foodsEaten * 10);
+        expect(state.snake).toHaveLength(1 + foodsEaten);
+        expect(state.stepMs).toBe(
+          Math.max(tuning.minStepMs, before - tuning.speedUpPerFoodMs),
+        );
+        expect(state.stepMs).toBeLessThanOrEqual(previousStep);
+        expect(state.stepMs).toBeGreaterThanOrEqual(tuning.minStepMs);
+        previousStep = state.stepMs;
+      }
+      expect(state.stepMs).toBe(tuning.minStepMs);
+    }
+  });
+
+  it("reproduces identical runs for the same difficulty and random sequence", () => {
+    const run = (difficulty: Difficulty) => {
+      let seed = 12345;
+      const random = () => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+      };
+      let state = createInitialSnakeStateForDifficulty(difficulty, {}, random);
+      for (let step = 0; step < 25 && state.alive; step += 1) {
+        state = stepSnake(state, random);
+      }
+      return {
+        snake: state.snake,
+        food: state.food,
+        score: state.score,
+        stepMs: state.stepMs,
+        alive: state.alive,
+      };
+    };
+    for (const difficulty of DIFFICULTIES) {
+      expect(run(difficulty)).toEqual(run(difficulty));
+    }
+    expect(run("hard").stepMs).toBeLessThan(run("normal").stepMs);
+    expect(run("normal").stepMs).toBeLessThan(run("easy").stepMs);
   });
 });

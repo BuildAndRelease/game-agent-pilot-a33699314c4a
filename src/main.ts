@@ -1,6 +1,13 @@
 import "./style.css";
 import type { SnakeGame as SnakeGameInstance } from "./game/scenes/snake";
-import type { Direction } from "./game/domain/snake";
+import {
+  DEFAULT_DIFFICULTY,
+  DIFFICULTIES,
+  DIFFICULTY_TUNING,
+  isDifficulty,
+  type Difficulty,
+  type Direction,
+} from "./game/domain/snake";
 import { applyFinishedRun, createEmptyProgress } from "./game/domain/progress";
 import { PlatformClient, PlatformError } from "./platform/client";
 import { LoginSDK } from "./platform/ms-web-sdk";
@@ -56,12 +63,14 @@ const identityBadge = element<HTMLElement>("#identity-badge");
 const roundScore = element<HTMLOutputElement>("#round-score");
 const roundLength = element<HTMLOutputElement>("#round-length");
 const bestScore = element<HTMLOutputElement>("#best-score");
+const hudDifficulty = element<HTMLOutputElement>("#hud-difficulty");
 const completedRuns = element<HTMLOutputElement>("#completed-runs");
 const gameContainer = element<HTMLElement>("#game");
 const gameStatus = element<HTMLElement>("#game-status");
 const saveStatus = element<HTMLElement>("#save-status");
 const startGameButton = element<HTMLButtonElement>("#start-game");
 const playAgainButton = element<HTMLButtonElement>("#play-again");
+const changeDifficultyButton = element<HTMLButtonElement>("#change-difficulty");
 const pauseGameButton = element<HTMLButtonElement>("#pause-game");
 const dpad = element<HTMLElement>("#dpad");
 const introOverlay = element<HTMLElement>("#intro-overlay");
@@ -71,6 +80,7 @@ const resultScore = element<HTMLOutputElement>("#result-score");
 const resultLength = element<HTMLOutputElement>("#result-length");
 const resultTime = element<HTMLOutputElement>("#result-time");
 const resultBest = element<HTMLOutputElement>("#result-best");
+const resultDifficulty = element<HTMLOutputElement>("#result-difficulty");
 const retrySaveButton = element<HTMLButtonElement>("#retry-save");
 const leaveGameButton = element<HTMLButtonElement>("#leave-game");
 const openRewardsButton = element<HTMLButtonElement>("#open-rewards");
@@ -101,6 +111,7 @@ let selectedActivityID = "";
 let selectedAwardActivity = "";
 let activeActivityTab: ActivityCenterTab = "ranking";
 let identityMode: IdentityMode = "guest";
+let selectedDifficulty: Difficulty = DEFAULT_DIFFICULTY;
 let currentData: GameSaveData = createEmptyProgress();
 let countdownTimer: number | undefined;
 
@@ -146,6 +157,30 @@ function formatDuration(durationMS: number): string {
   return `${minutes} 分 ${(seconds - minutes * 60).toFixed(1)} 秒`;
 }
 
+const difficultyButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>("[data-difficulty]"),
+);
+
+function difficultyLabel(difficulty: Difficulty): string {
+  return DIFFICULTY_TUNING[difficulty]?.label ?? DIFFICULTY_TUNING.normal.label;
+}
+
+function renderDifficultySelection() {
+  hudDifficulty.value = difficultyLabel(selectedDifficulty);
+  for (const button of difficultyButtons) {
+    const value = button.dataset.difficulty;
+    const selected = isDifficulty(value) && value === selectedDifficulty;
+    button.classList.toggle("is-selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  }
+}
+
+function selectDifficulty(difficulty: Difficulty) {
+  if (!DIFFICULTIES.includes(difficulty)) return;
+  selectedDifficulty = difficulty;
+  renderDifficultySelection();
+}
+
 function showIntro() {
   introOverlay.hidden = false;
   resultOverlay.hidden = true;
@@ -154,12 +189,19 @@ function showIntro() {
   pauseGameButton.textContent = "暂停";
 }
 
-function showResult(score: number, length: number, durationMS: number, best: number) {
+function showResult(
+  score: number,
+  length: number,
+  durationMS: number,
+  best: number,
+  difficulty: Difficulty,
+) {
   resultTitle.textContent = score > 0 ? "小蛇吃饱啦！" : "哎呀，撞到啦！";
   resultScore.value = String(score);
   resultLength.value = String(length);
   resultTime.value = formatDuration(durationMS);
   resultBest.value = String(best);
+  resultDifficulty.value = difficultyLabel(difficulty);
   introOverlay.hidden = true;
   resultOverlay.hidden = false;
   dpad.hidden = true;
@@ -338,6 +380,7 @@ async function submitLogin(event: SubmitEvent) {
 async function persistFormalRun(score: number, durationMS: number) {
   if (!saveAdapter || !formalSession) return;
   playAgainButton.disabled = true;
+  changeDifficultyButton.disabled = true;
   retrySaveButton.hidden = true;
   setSaveStatus("正在保存游戏进度…");
   try {
@@ -361,7 +404,9 @@ async function persistFormalRun(score: number, durationMS: number) {
       leaveGameButton.textContent = "返回登录";
     }
   } finally {
-    playAgainButton.disabled = saveAdapter.hasPendingSave();
+    const pending = saveAdapter.hasPendingSave();
+    playAgainButton.disabled = pending;
+    changeDifficultyButton.disabled = pending;
   }
 }
 
@@ -376,6 +421,7 @@ async function retrySave() {
     resultBest.value = String(saved.data.leaderboard.value);
     retrySaveButton.hidden = true;
     playAgainButton.disabled = false;
+    changeDifficultyButton.disabled = false;
     gameStatus.textContent = "小蛇吃饱啦！本局成绩已保存。";
     setSaveStatus(
       `已保存 · 最高分 ${saved.data.leaderboard.value} · 已完成 ${saved.data.state.completed_runs} 局`,
@@ -696,10 +742,12 @@ async function submitRewardAddress(event: SubmitEvent) {
 async function prepareGame() {
   if (identityMode === "formal" && saveAdapter?.hasPendingSave()) return;
   activeGame?.destroy();
+  selectDifficulty(DEFAULT_DIFFICULTY);
   setRoundHud(0, 3, currentData.leaderboard.value);
   startGameButton.disabled = true;
   playAgainButton.disabled = true;
-  gameStatus.textContent = "看看玩法提示，准备好了就开始吧！";
+  changeDifficultyButton.disabled = false;
+  gameStatus.textContent = "选好难度，准备好了就开始吧！";
   retrySaveButton.hidden = true;
   showIntro();
   const { SnakeGame } = await import("./game/scenes/snake");
@@ -707,7 +755,8 @@ async function prepareGame() {
     onReady() {
       startGameButton.disabled = false;
     },
-    onProgress(score, length) {
+    onProgress(score, length, _elapsedMS, difficulty) {
+      hudDifficulty.value = difficultyLabel(difficulty);
       setRoundHud(
         score,
         length,
@@ -720,7 +769,7 @@ async function prepareGame() {
         ? "已暂停，休息一下再继续吧。"
         : "加油！用方向键、滑动或方向按钮控制小蛇。";
     },
-    onFinish(score, length, durationMS) {
+    onFinish(score, length, durationMS, difficulty) {
       pauseGameButton.hidden = true;
       if (identityMode === "guest") {
         currentData = applyFinishedRun(currentData, score, durationMS);
@@ -730,8 +779,10 @@ async function prepareGame() {
           length,
           durationMS,
           currentData.leaderboard.value,
+          difficulty,
         );
         playAgainButton.disabled = false;
+        changeDifficultyButton.disabled = false;
         gameStatus.textContent = score > 0 ? "小蛇吃饱啦！" : "再试一次，帮小蛇吃到水果吧！";
         setSaveStatus("游客成绩仅本次有效，不保存、不参与排行榜。");
         return;
@@ -741,8 +792,10 @@ async function prepareGame() {
         length,
         durationMS,
         Math.max(currentData.leaderboard.value, score),
+        difficulty,
       );
       playAgainButton.disabled = true;
+      changeDifficultyButton.disabled = true;
       void persistFormalRun(score, durationMS);
     },
   });
@@ -757,9 +810,22 @@ function beginRound() {
   pauseGameButton.hidden = false;
   pauseGameButton.disabled = false;
   pauseGameButton.textContent = "暂停";
+  renderDifficultySelection();
   setRoundHud(0, 3, currentData.leaderboard.value);
-  gameStatus.textContent = "3、2、1，准备出发！";
-  activeGame.begin();
+  gameStatus.textContent = `${difficultyLabel(selectedDifficulty)}难度 · 3、2、1，准备出发！`;
+  activeGame.begin(selectedDifficulty);
+}
+
+function returnToDifficultySelect() {
+  if (!activeGame) return;
+  if (identityMode === "formal" && saveAdapter?.hasPendingSave()) return;
+  resultOverlay.hidden = true;
+  introOverlay.hidden = false;
+  dpad.hidden = true;
+  pauseGameButton.hidden = true;
+  renderDifficultySelection();
+  setRoundHud(0, 3, currentData.leaderboard.value);
+  gameStatus.textContent = "选好难度，准备好了就开始吧！";
 }
 
 function beginGuestGame() {
@@ -840,6 +906,13 @@ sendCodeButton.addEventListener("click", () => void sendCode());
 loginForm.addEventListener("submit", (event) => void submitLogin(event));
 startGameButton.addEventListener("click", beginRound);
 playAgainButton.addEventListener("click", beginRound);
+changeDifficultyButton.addEventListener("click", returnToDifficultySelect);
+for (const button of difficultyButtons) {
+  button.addEventListener("click", () => {
+    const value = button.dataset.difficulty;
+    if (isDifficulty(value)) selectDifficulty(value);
+  });
+}
 pauseGameButton.addEventListener("click", () => {
   if (!activeGame) return;
   activeGame.togglePause();

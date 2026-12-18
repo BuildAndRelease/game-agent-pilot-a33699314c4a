@@ -113,6 +113,7 @@
           <span>分数 <output id="round-score">0</output></span>
           <span>最高分 <output id="best-score">0</output></span>
           <span>长度 <output id="round-length">3</output></span>
+          <span>难度 <output id="hud-difficulty">普通</output></span>
         </div>
         <output id="completed-runs" hidden>0 局</output>
         <div
@@ -135,6 +136,38 @@
               <li>每吃到一个水果或糖豆得 10 分，小蛇会长长一节，速度也会快一点点。</li>
               <li>不能直接掉头，撞到墙或自己的身体本局就结束啦。</li>
             </ul>
+            <div class="difficulty-picker" role="group" aria-label="选择难度">
+              <span class="difficulty-label">选择难度</span>
+              <div class="difficulty-options">
+                <button
+                  type="button"
+                  class="difficulty-option"
+                  data-difficulty="easy"
+                  aria-pressed="false"
+                >
+                  <strong>简单</strong>
+                  <span>更慢更稳</span>
+                </button>
+                <button
+                  type="button"
+                  class="difficulty-option is-selected"
+                  data-difficulty="normal"
+                  aria-pressed="true"
+                >
+                  <strong>普通</strong>
+                  <span>标准节奏</span>
+                </button>
+                <button
+                  type="button"
+                  class="difficulty-option"
+                  data-difficulty="hard"
+                  aria-pressed="false"
+                >
+                  <strong>困难</strong>
+                  <span>极速挑战</span>
+                </button>
+              </div>
+            </div>
             <button id="start-game" class="primary" type="button">
               开始游戏
             </button>
@@ -161,10 +194,19 @@
                 <dt>历史最高分</dt>
                 <dd><output id="result-best">0</output></dd>
               </div>
+              <div class="result-difficulty-cell">
+                <dt>本局难度</dt>
+                <dd><output id="result-difficulty">普通</output></dd>
+              </div>
             </dl>
-            <button id="play-again" class="primary" type="button">
-              再来一局
-            </button>
+            <div class="result-actions">
+              <button id="play-again" class="primary" type="button">
+                再来一局
+              </button>
+              <button id="change-difficulty" class="secondary" type="button">
+                换难度
+              </button>
+            </div>
           </div>
         </div>
         <div class="game-footer">
