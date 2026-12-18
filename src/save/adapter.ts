@@ -36,9 +36,9 @@ export class SaveAdapter {
     return { exists: true, data: this.data };
   }
 
-  async saveFinished(durationMS: number): Promise<SaveRecord> {
+  async saveFinished(score: number, durationMS: number): Promise<SaveRecord> {
     if (this.pending) return this.retryPending();
-    this.data = applyFinishedRun(this.data, durationMS);
+    this.data = applyFinishedRun(this.data, score, durationMS);
     this.pending = {
       request: {
         save_slot: "default",

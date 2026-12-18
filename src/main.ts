@@ -1,5 +1,6 @@
 import "./style.css";
-import type { StarsGame as StarsGameInstance } from "./game/scenes/stars";
+import type { SnakeGame as SnakeGameInstance } from "./game/scenes/snake";
+import type { Direction } from "./game/domain/snake";
 import { applyFinishedRun, createEmptyProgress } from "./game/domain/progress";
 import { PlatformClient, PlatformError } from "./platform/client";
 import { LoginSDK } from "./platform/ms-web-sdk";
@@ -53,13 +54,23 @@ const loginSubmit = element<HTMLButtonElement>("#login-submit");
 const loginMessage = element<HTMLElement>("#login-message");
 const identityBadge = element<HTMLElement>("#identity-badge");
 const roundScore = element<HTMLOutputElement>("#round-score");
-const roundTime = element<HTMLOutputElement>("#round-time");
+const roundLength = element<HTMLOutputElement>("#round-length");
 const bestScore = element<HTMLOutputElement>("#best-score");
 const completedRuns = element<HTMLOutputElement>("#completed-runs");
 const gameContainer = element<HTMLElement>("#game");
 const gameStatus = element<HTMLElement>("#game-status");
 const saveStatus = element<HTMLElement>("#save-status");
 const startGameButton = element<HTMLButtonElement>("#start-game");
+const playAgainButton = element<HTMLButtonElement>("#play-again");
+const pauseGameButton = element<HTMLButtonElement>("#pause-game");
+const dpad = element<HTMLElement>("#dpad");
+const introOverlay = element<HTMLElement>("#intro-overlay");
+const resultOverlay = element<HTMLElement>("#result-overlay");
+const resultTitle = element<HTMLElement>("#result-title");
+const resultScore = element<HTMLOutputElement>("#result-score");
+const resultLength = element<HTMLOutputElement>("#result-length");
+const resultTime = element<HTMLOutputElement>("#result-time");
+const resultBest = element<HTMLOutputElement>("#result-best");
 const retrySaveButton = element<HTMLButtonElement>("#retry-save");
 const leaveGameButton = element<HTMLButtonElement>("#leave-game");
 const openRewardsButton = element<HTMLButtonElement>("#open-rewards");
@@ -83,7 +94,7 @@ let client: PlatformClient;
 let context: GameContext;
 let loginSDK: LoginSDK | undefined;
 let saveAdapter: SaveAdapter | undefined;
-let activeGame: StarsGameInstance | undefined;
+let activeGame: SnakeGameInstance | undefined;
 let formalSession: GameSession | undefined;
 let joinedActivities: GameActivitySummary[] = [];
 let selectedActivityID = "";
@@ -120,6 +131,39 @@ function formatDate(value: string): string {
 function renderData(data: GameSaveData) {
   bestScore.value = String(data.leaderboard.value);
   completedRuns.value = `${data.state.completed_runs} 局`;
+}
+
+function setRoundHud(score: number, length: number, best?: number) {
+  roundScore.value = String(score);
+  roundLength.value = String(length);
+  if (best !== undefined) bestScore.value = String(best);
+}
+
+function formatDuration(durationMS: number): string {
+  const seconds = Math.max(0, durationMS) / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes} 分 ${(seconds - minutes * 60).toFixed(1)} 秒`;
+}
+
+function showIntro() {
+  introOverlay.hidden = false;
+  resultOverlay.hidden = true;
+  dpad.hidden = true;
+  pauseGameButton.hidden = true;
+  pauseGameButton.textContent = "暂停";
+}
+
+function showResult(score: number, length: number, durationMS: number, best: number) {
+  resultTitle.textContent = score > 0 ? "小蛇吃饱啦！" : "哎呀，撞到啦！";
+  resultScore.value = String(score);
+  resultLength.value = String(length);
+  resultTime.value = formatDuration(durationMS);
+  resultBest.value = String(best);
+  introOverlay.hidden = true;
+  resultOverlay.hidden = false;
+  dpad.hidden = true;
+  pauseGameButton.hidden = true;
 }
 
 function setSaveStatus(message: string, isError = false) {
@@ -184,7 +228,7 @@ async function enterFormalGame(session: GameSession) {
   const historyCount = joinedActivities.length - activeCount;
   setSaveStatus(
     loaded.exists
-      ? `已恢复基础存档；同步 ${activeCount} 个进行中活动，可查看 ${historyCount} 个历史活动。`
+      ? `已恢复本次活动存档；已完成 ${loaded.data.state.completed_runs} 局，最高分 ${loaded.data.leaderboard.value}。同步 ${activeCount} 个进行中活动，可查看 ${historyCount} 个历史活动。`
       : joinedActivities.length
         ? `首次登录；已自动加入 ${activeCount} 个进行中活动，可查看 ${historyCount} 个历史活动。`
         : "首次登录；当前没有进行中的活动，进度保存到基础存档。",
@@ -291,23 +335,25 @@ async function submitLogin(event: SubmitEvent) {
   }
 }
 
-async function persistFormalRun(durationMS: number) {
+async function persistFormalRun(score: number, durationMS: number) {
   if (!saveAdapter || !formalSession) return;
-  startGameButton.disabled = true;
+  playAgainButton.disabled = true;
   retrySaveButton.hidden = true;
   setSaveStatus("正在保存游戏进度…");
   try {
-    const saved = await saveAdapter.saveFinished(durationMS);
+    const saved = await saveAdapter.saveFinished(score, durationMS);
     currentData = saved.data;
     renderData(currentData);
-    gameStatus.textContent = "收集完成！游戏进度已保存。";
+    resultBest.value = String(saved.data.leaderboard.value);
+    gameStatus.textContent = "小蛇吃饱啦！本局成绩已保存。";
     setSaveStatus(
       `已保存 · 最高分 ${saved.data.leaderboard.value} · 已完成 ${saved.data.state.completed_runs} 局`,
     );
   } catch (error) {
     currentData = saveAdapter.getData();
     renderData(currentData);
-    gameStatus.textContent = "收集完成，但游戏进度尚未保存。";
+    resultBest.value = String(currentData.leaderboard.value);
+    gameStatus.textContent = "本局已结束，但成绩尚未保存。";
     setSaveStatus(userFacingSaveError(error), true);
     retrySaveButton.hidden = !saveAdapter.hasPendingSave();
     if (error instanceof PlatformError && error.status === 401) {
@@ -315,7 +361,7 @@ async function persistFormalRun(durationMS: number) {
       leaveGameButton.textContent = "返回登录";
     }
   } finally {
-    startGameButton.disabled = saveAdapter.hasPendingSave();
+    playAgainButton.disabled = saveAdapter.hasPendingSave();
   }
 }
 
@@ -327,9 +373,10 @@ async function retrySave() {
     const saved = await saveAdapter.retryPending();
     currentData = saved.data;
     renderData(currentData);
+    resultBest.value = String(saved.data.leaderboard.value);
     retrySaveButton.hidden = true;
-    startGameButton.disabled = false;
-    gameStatus.textContent = "收集完成！游戏进度已保存。";
+    playAgainButton.disabled = false;
+    gameStatus.textContent = "小蛇吃饱啦！本局成绩已保存。";
     setSaveStatus(
       `已保存 · 最高分 ${saved.data.leaderboard.value} · 已完成 ${saved.data.state.completed_runs} 局`,
     );
@@ -612,6 +659,7 @@ async function loadActivityCenter() {
 async function openRewardCenter(activityID?: string) {
   if (!formalSession || joinedActivities.length === 0) return;
   if (activityID) selectedActivityID = activityID;
+  activeGame?.pause();
   syncActivitySelector();
   setScreen("reward");
   setActivityCenterTab("ranking");
@@ -648,45 +696,69 @@ async function submitRewardAddress(event: SubmitEvent) {
 async function prepareGame() {
   if (identityMode === "formal" && saveAdapter?.hasPendingSave()) return;
   activeGame?.destroy();
-  roundScore.value = "0 / 6";
-  roundTime.value = "30 秒";
+  setRoundHud(0, 3, currentData.leaderboard.value);
   startGameButton.disabled = true;
-  startGameButton.textContent = "重新开始";
-  gameStatus.textContent = "点击开始收集。";
+  playAgainButton.disabled = true;
+  gameStatus.textContent = "看看玩法提示，准备好了就开始吧！";
   retrySaveButton.hidden = true;
-  const { StarsGame } = await import("./game/scenes/stars");
-  activeGame = new StarsGame(gameContainer, {
+  showIntro();
+  const { SnakeGame } = await import("./game/scenes/snake");
+  activeGame = new SnakeGame(gameContainer, {
     onReady() {
       startGameButton.disabled = false;
     },
-    onProgress(count, seconds) {
-      roundScore.value = `${count} / 6`;
-      roundTime.value = `${seconds} 秒`;
+    onProgress(score, length) {
+      setRoundHud(
+        score,
+        length,
+        Math.max(currentData.leaderboard.value, score),
+      );
     },
-    onFinish(won, durationMS) {
-      startGameButton.disabled = true;
-      if (!won) {
-        gameStatus.textContent = "时间到了，再试一次吧。";
-        startGameButton.disabled = false;
-        return;
-      }
+    onPauseChange(paused) {
+      pauseGameButton.textContent = paused ? "继续" : "暂停";
+      gameStatus.textContent = paused
+        ? "已暂停，休息一下再继续吧。"
+        : "加油！用方向键、滑动或方向按钮控制小蛇。";
+    },
+    onFinish(score, length, durationMS) {
+      pauseGameButton.hidden = true;
       if (identityMode === "guest") {
-        currentData = applyFinishedRun(currentData, durationMS);
+        currentData = applyFinishedRun(currentData, score, durationMS);
         renderData(currentData);
-        gameStatus.textContent = "收集完成！";
+        showResult(
+          score,
+          length,
+          durationMS,
+          currentData.leaderboard.value,
+        );
+        playAgainButton.disabled = false;
+        gameStatus.textContent = score > 0 ? "小蛇吃饱啦！" : "再试一次，帮小蛇吃到水果吧！";
         setSaveStatus("游客成绩仅本次有效，不保存、不参与排行榜。");
-        startGameButton.disabled = false;
         return;
       }
-      void persistFormalRun(durationMS);
+      showResult(
+        score,
+        length,
+        durationMS,
+        Math.max(currentData.leaderboard.value, score),
+      );
+      playAgainButton.disabled = true;
+      void persistFormalRun(score, durationMS);
     },
   });
 }
 
 function beginRound() {
   if (!activeGame) return;
-  startGameButton.disabled = true;
-  gameStatus.textContent = "点击亮起的星星。";
+  if (identityMode === "formal" && saveAdapter?.hasPendingSave()) return;
+  introOverlay.hidden = true;
+  resultOverlay.hidden = true;
+  dpad.hidden = false;
+  pauseGameButton.hidden = false;
+  pauseGameButton.disabled = false;
+  pauseGameButton.textContent = "暂停";
+  setRoundHud(0, 3, currentData.leaderboard.value);
+  gameStatus.textContent = "3、2、1，准备出发！";
   activeGame.begin();
 }
 
@@ -699,6 +771,7 @@ function beginGuestGame() {
   saveAdapter = undefined;
   currentData = createEmptyProgress();
   renderData(currentData);
+  setRoundHud(0, 3, 0);
   identityBadge.textContent = "游客";
   openRewardsButton.hidden = true;
   leaveGameButton.textContent = "返回选择";
@@ -766,6 +839,25 @@ loginBack.addEventListener("click", () => {
 sendCodeButton.addEventListener("click", () => void sendCode());
 loginForm.addEventListener("submit", (event) => void submitLogin(event));
 startGameButton.addEventListener("click", beginRound);
+playAgainButton.addEventListener("click", beginRound);
+pauseGameButton.addEventListener("click", () => {
+  if (!activeGame) return;
+  activeGame.togglePause();
+});
+for (const button of dpad.querySelectorAll<HTMLButtonElement>("[data-dir]")) {
+  button.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    const direction = button.dataset.dir as Direction | undefined;
+    if (direction) activeGame?.turn(direction);
+  });
+  button.addEventListener("click", (event) => {
+    // Keyboard activation falls back to click; pointer input already handled.
+    if (event.detail === 0) {
+      const direction = button.dataset.dir as Direction | undefined;
+      if (direction) activeGame?.turn(direction);
+    }
+  });
+}
 retrySaveButton.addEventListener("click", () => void retrySave());
 leaveGameButton.addEventListener("click", () => void leaveGame());
 openRewardsButton.addEventListener("click", () => void openRewardCenter());

@@ -1,6 +1,6 @@
 import type { GameSaveData } from "../../platform/types";
 
-export const STARS_PER_RUN = 6;
+export const MAX_LEADERBOARD_VALUE = 1_000_000;
 
 export function shanghaiDateKey(now = Date.now()): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -21,6 +21,16 @@ function emptyDaily(now = Date.now()) {
   };
 }
 
+function normalizeScore(score: number): number {
+  if (!Number.isFinite(score)) return 0;
+  return Math.min(MAX_LEADERBOARD_VALUE, Math.max(0, Math.floor(score)));
+}
+
+function normalizeDuration(durationMS: number): number {
+  if (!Number.isFinite(durationMS)) return 0;
+  return Math.max(0, Math.round(durationMS));
+}
+
 export function createEmptyProgress(now = Date.now()): GameSaveData {
   return {
     state: { completed_runs: 0, total_stars: 0 },
@@ -36,15 +46,29 @@ export function createEmptyProgress(now = Date.now()): GameSaveData {
   };
 }
 
+/**
+ * Settle one finished snake run.
+ *
+ * `leaderboard.value` is the highest single-run score; `secondary_value` is
+ * the duration of the run that reached that score (shorter wins ties).
+ * `last_run` always records the most recent run. `state.total_stars` and
+ * `daily.primary_progress` hold cumulative score.
+ */
 export function applyFinishedRun(
   current: GameSaveData,
-  durationMS: number,
+  rawScore: number,
+  rawDurationMS: number,
   now = Date.now(),
 ): GameSaveData {
-  const duration = Math.max(0, Math.round(Number.isFinite(durationMS) ? durationMS : 0));
+  const score = normalizeScore(rawScore);
+  const duration = normalizeDuration(rawDurationMS);
   const completed = current.state.completed_runs + 1;
-  const score = STARS_PER_RUN;
-  const newBest = score > current.leaderboard.value;
+  const previousBest = current.leaderboard;
+  const hasPreviousScore = current.state.completed_runs > 0 && previousBest.eligible;
+  const newBest =
+    !hasPreviousScore ||
+    score > previousBest.value ||
+    (score === previousBest.value && duration < previousBest.secondary_value);
   const completedAt = new Date(now).toISOString();
   const daily =
     current.daily.period_date === shanghaiDateKey(now)
@@ -53,17 +77,13 @@ export function applyFinishedRun(
   return {
     state: {
       completed_runs: completed,
-      total_stars: current.state.total_stars + STARS_PER_RUN,
+      total_stars: current.state.total_stars + score,
     },
     leaderboard: {
       eligible: true,
-      value: Math.max(current.leaderboard.value, score),
-      secondary_value: newBest
-        ? duration
-        : current.leaderboard.secondary_value,
-      achieved_at: newBest
-        ? completedAt
-        : current.leaderboard.achieved_at,
+      value: newBest ? score : previousBest.value,
+      secondary_value: newBest ? duration : previousBest.secondary_value,
+      achieved_at: newBest ? completedAt : previousBest.achieved_at,
     },
     stats: {
       finished_run_count: current.stats.finished_run_count + 1,

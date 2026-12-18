@@ -41,33 +41,38 @@ async function waitEntry(page) {
   await waitText(page, "登录参与");
 }
 
-async function completeRun(page) {
+async function waitRoundButton(page) {
   await page.waitForFunction(
     () => {
-      const button = document.querySelector("#start-game");
-      return button instanceof HTMLButtonElement && !button.disabled;
+      const resultVisible = !document.querySelector("#result-overlay")?.hidden;
+      const button = resultVisible
+        ? document.querySelector("#play-again")
+        : document.querySelector("#start-game");
+      return (
+        button instanceof HTMLButtonElement &&
+        !button.disabled &&
+        !button.hidden &&
+        button.offsetParent !== null
+      );
     },
     { timeout: 30000 },
   );
-  await page.click("#start-game");
-  const canvas = await page.waitForSelector("#game canvas", { visible: true });
-  const box = await canvas.boundingBox();
-  if (!box) throw new Error("game canvas has no bounding box");
-  const points = [
-    [0.24, 0.31],
-    [0.74, 0.38],
-    [0.38, 0.68],
-    [0.77, 0.27],
-    [0.22, 0.55],
-    [0.61, 0.72],
-  ];
-  for (const [x, y] of points) {
-    await page.mouse.click(box.x + x * box.width, box.y + y * box.height);
-    await new Promise((resolve) => setTimeout(resolve, 110));
-  }
+  return page.evaluate(() =>
+    document.querySelector("#result-overlay")?.hidden ? "#start-game" : "#play-again",
+  );
+}
+
+async function completeRun(page) {
+  const selector = await waitRoundButton(page);
+  await page.click(selector);
+  await page.waitForSelector("#game canvas", { visible: true });
+  // The snake starts centered heading right; without input it reaches the
+  // wall shortly after the 3-2-1 countdown, ending the run deterministically.
   await page.waitForFunction(
-    () =>
-      document.querySelector("#round-score")?.textContent?.trim() === "6 / 6",
+    () => {
+      const overlay = document.querySelector("#result-overlay");
+      return overlay instanceof HTMLElement && !overlay.hidden;
+    },
     { timeout: 30000 },
   );
 }
@@ -167,10 +172,44 @@ try {
     "#save-status",
     (node) => node.innerText,
   );
+  const guestResult = await page.evaluate(() => ({
+    visible: !document.querySelector("#result-overlay")?.hidden,
+    score: document.querySelector("#result-score")?.textContent?.trim(),
+    length: document.querySelector("#result-length")?.textContent?.trim(),
+    time: document.querySelector("#result-time")?.textContent?.trim(),
+    best: document.querySelector("#result-best")?.textContent?.trim(),
+  }));
   check(
     "guest can play without server save",
-    guestStatus.includes("不保存、不参与排行榜") && saveWrites === 0,
-    `writes=${saveWrites}`,
+    guestStatus.includes("不保存、不参与排行榜") &&
+      saveWrites === 0 &&
+      guestResult.visible &&
+      guestResult.score === "0" &&
+      guestResult.length === "3" &&
+      /秒/.test(guestResult.time || "") &&
+      guestResult.best === "0",
+    `writes=${saveWrites} result=${JSON.stringify(guestResult)}`,
+  );
+  await page.click("#play-again");
+  await page.waitForFunction(
+    () => document.querySelector("#result-overlay")?.hidden === true,
+    { timeout: 10000 },
+  );
+  const resetHud = await page.evaluate(() => ({
+    score: document.querySelector("#round-score")?.textContent?.trim(),
+    length: document.querySelector("#round-length")?.textContent?.trim(),
+  }));
+  check(
+    "play again resets the round state",
+    resetHud.score === "0" && resetHud.length === "3",
+    JSON.stringify(resetHud),
+  );
+  await page.waitForFunction(
+    () => {
+      const overlay = document.querySelector("#result-overlay");
+      return overlay instanceof HTMLElement && !overlay.hidden;
+    },
+    { timeout: 30000 },
   );
 
   await page.reload({ waitUntil: "networkidle0" });
@@ -259,7 +298,7 @@ try {
     "formal run saves one revision",
     saveWrites === writesBeforeRun + 1 &&
       afterRuns === beforeRuns + 1 &&
-      best >= 6,
+      best >= 0,
     `writes=${saveWrites} before=${beforeRuns} after=${afterRuns} best=${best}`,
   );
 
